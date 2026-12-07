@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Quản lý Category - GraphQL AJAX</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+</head>
+<body class="bg-light">
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4">
+    <div class="container">
+        <a class="navbar-brand fw-bold" href="/"><i class="fa-solid fa-diagram-project me-2"></i>Spring Boot GraphQL AJAX</a>
+        <div class="navbar-nav">
+            <a class="nav-link" href="/"><i class="fa-solid fa-house me-1"></i>Home</a>
+            <a class="nav-link active" href="/admin/categories"><i class="fa-solid fa-tags me-1"></i>Quản lý Category</a>
+            <a class="nav-link" href="/admin/products"><i class="fa-solid fa-box-open me-1"></i>Quản lý Product</a>
+            <a class="nav-link" href="/graphiql" target="_blank"><i class="fa-solid fa-terminal me-1"></i>GraphiQL</a>
+        </div>
+    </div>
+</nav>
+
+<div class="container">
+    <div id="alertBox"></div>
+
+    <div class="card shadow-sm">
+        <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
+            <h4 class="mb-0"><i class="fa-solid fa-tags me-2 text-primary"></i>Quản lý Category (GraphQL CRUD &amp; Phân trang)</h4>
+            <button class="btn btn-success" onclick="openAddModal()">
+                <i class="fas fa-plus me-1"></i>Thêm Category
+            </button>
+        </div>
+        <div class="card-body">
+            <!-- Search & Page Size -->
+            <div class="row g-2 mb-3">
+                <div class="col-md-6">
+                    <div class="input-group">
+                        <input type="text" id="searchKeyword" class="form-control" placeholder="Tìm kiếm theo tên Category...">
+                        <button class="btn btn-outline-primary" id="btnSearch"><i class="fa fa-search me-1"></i>Tìm kiếm</button>
+                        <button class="btn btn-outline-secondary" id="btnReset">Reset</button>
+                    </div>
+                </div>
+                <div class="col-md-3 ms-auto">
+                    <select id="pageSizeSelect" class="form-select">
+                        <option value="3">3 dòng / trang</option>
+                        <option value="5" selected>5 dòng / trang</option>
+                        <option value="10">10 dòng / trang</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-striped table-hover align-middle">
+                    <thead class="table-dark">
+                    <tr>
+                        <th style="width: 80px;">ID</th>
+                        <th>Category Name</th>
+                        <th>Icon</th>
+                        <th style="width: 150px;" class="text-center">Actions</th>
+                    </tr>
+                    </thead>
+                    <tbody id="categoryTableBody">
+                    <tr><td colspan="4" class="text-center text-muted">Đang tải dữ liệu...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Pagination -->
+            <div class="d-flex justify-content-between align-items-center mt-3">
+                <div class="small text-muted" id="pageInfo"></div>
+                <nav>
+                    <ul class="pagination pagination-sm mb-0" id="pagination"></ul>
+                </nav>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Add/Edit Category Modal -->
+<div class="modal fade" id="categoryModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form id="categoryForm">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="categoryModalTitle">Thêm Category</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="cat_id">
+                    <div class="mb-3">
+                        <label for="cat_name" class="form-label">Category Name <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" id="cat_name" required>
+                    </div>
+                    <div class="mb-3">
+                        <label for="cat_icon" class="form-label">Icon (tên icon hoặc URL)</label>
+                        <input type="text" class="form-control" id="cat_icon" placeholder="VD: fa-laptop">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Đóng</button>
+                    <button type="submit" class="btn btn-primary">Lưu</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+    var categoryModal;
+    var currentPage = 0;
+    var categoriesCache = {};
+
+    function graphqlRequest(query, variables, onSuccess) {
+        $.ajax({
+            url: '/graphql',
+            type: 'POST',
+            contentType: 'application/json',
+            dataType: 'json',
+            data: JSON.stringify({ query: query, variables: variables || {} }),
+            success: function (res) {
+                if (res.errors && res.errors.length > 0) {
+                    showAlert(res.errors[0].message, 'danger');
+                    return;
+                }
+                onSuccess(res.data);
+            },
+            error: function (xhr) {
+                showAlert('Lỗi kết nối GraphQL: ' + xhr.statusText, 'danger');
+            }
+        });
+    }
+
+    function showAlert(msg, type) {
+        $('#alertBox').html(
+            '<div class="alert alert-' + type + ' alert-dismissible fade show">' +
+            escapeHtml(msg) +
+            '<button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>'
+        );
+    }
+
+    function escapeHtml(text) {
+        return $('<div>').text(text == null ? '' : text).html();
+    }
+
+    function loadCategories(page) {
+        currentPage = page;
+        var keyword = $('#searchKeyword').val().trim();
+        var size = parseInt($('#pageSizeSelect').val(), 10);
+        var query = `
+            query($keyword: String, $page: Int, $size: Int) {
+                categories(keyword: $keyword, page: $page, size: $size) {
+                    content {
+                        categoryId
+                        categoryName
+                        icon
+                    }
+                    totalElements
+                    totalPages
+                    pageNumber
+                    pageSize
+                }
+            }
+        `;
+        graphqlRequest(query, { keyword: keyword, page: page, size: size }, function (data) {
+            var pageData = data.categories;
+            var list = pageData.content || [];
+            categoriesCache = {};
+            if (list.length === 0) {
+                $('#categoryTableBody').html('<tr><td colspan="4" class="text-center text-muted">Không tìm thấy Category nào.</td></tr>');
+            } else {
+                var rows = list.map(function (c) {
+                    categoriesCache[c.categoryId] = c;
+                    return (
+                        '<tr>' +
+                        '<td>' + c.categoryId + '</td>' +
+                        '<td class="fw-medium">' + escapeHtml(c.categoryName) + '</td>' +
+                        '<td><code>' + escapeHtml(c.icon || '') + '</code></td>' +
+                        '<td class="text-center">' +
+                        '<button class="btn btn-sm btn-outline-warning me-1 btn-edit" data-id="' + c.categoryId + '"><i class="fa fa-edit"></i></button>' +
+                        '<button class="btn btn-sm btn-outline-danger btn-delete" data-id="' + c.categoryId + '"><i class="fa fa-trash"></i></button>' +
+                        '</td>' +
+                        '</tr>'
+                    );
+                });
+                $('#categoryTableBody').html(rows.join(''));
+            }
+            renderPagination(pageData);
+        });
+    }
+
+    function renderPagination(pageData) {
+        $('#pageInfo').text('Tổng: ' + pageData.totalElements + ' mục | Trang ' + (pageData.totalPages === 0 ? 0 : pageData.pageNumber + 1) + ' / ' + pageData.totalPages);
+        var html = '';
+        if (pageData.totalPages > 0) {
+            html += '<li class="page-item ' + (pageData.pageNumber === 0 ? 'disabled' : '') + '">' +
+                '<a class="page-link" href="#" data-page="' + (pageData.pageNumber - 1) + '">Trước</a></li>';
+            for (var i = 0; i < pageData.totalPages; i++) {
+                html += '<li class="page-item ' + (i === pageData.pageNumber ? 'active' : '') + '">' +
+                    '<a class="page-link" href="#" data-page="' + i + '">' + (i + 1) + '</a></li>';
+            }
+            html += '<li class="page-item ' + (pageData.pageNumber >= pageData.totalPages - 1 ? 'disabled' : '') + '">' +
+                '<a class="page-link" href="#" data-page="' + (pageData.pageNumber + 1) + '">Sau</a></li>';
+        }
+        $('#pagination').html(html);
+    }
+
+    function openAddModal() {
+        $('#categoryForm')[0].reset();
+        $('#cat_id').val('');
+        $('#categoryModalTitle').text('Thêm Category');
+        categoryModal.show();
+    }
+
+    $(document).ready(function () {
+        categoryModal = new bootstrap.Modal(document.getElementById('categoryModal'));
+        loadCategories(0);
+
+        $('#btnSearch').click(function () { loadCategories(0); });
+        $('#searchKeyword').keypress(function (e) { if (e.which === 13) loadCategories(0); });
+        $('#btnReset').click(function () { $('#searchKeyword').val(''); loadCategories(0); });
+        $('#pageSizeSelect').change(function () { loadCategories(0); });
+
+        $(document).on('click', '#pagination .page-link', function (e) {
+            e.preventDefault();
+            var p = parseInt($(this).data('page'), 10);
+            if (!isNaN(p) && p >= 0) loadCategories(p);
+        });
+
+        $(document).on('click', '.btn-edit', function () {
+            var c = categoriesCache[$(this).data('id')];
+            if (!c) return;
+            $('#cat_id').val(c.categoryId);
+            $('#cat_name').val(c.categoryName);
+            $('#cat_icon').val(c.icon || '');
+            $('#categoryModalTitle').text('Cập nhật Category #' + c.categoryId);
+            categoryModal.show();
+        });
+
+        $('#categoryForm').submit(function (e) {
+            e.preventDefault();
+            var id = $('#cat_id').val();
+            var input = {
+                categoryName: $('#cat_name').val().trim(),
+                icon: $('#cat_icon').val().trim()
+            };
+            if (!id) {
+                var mutation = `
+                    mutation($input: CategoryInput!) {
+                        createCategory(input: $input) { categoryId categoryName icon }
+                    }
+                `;
+                graphqlRequest(mutation, { input: input }, function () {
+                    categoryModal.hide();
+                    showAlert('Thêm Category thành công!', 'success');
+                    loadCategories(currentPage);
+                });
+            } else {
+                var mutation = `
+                    mutation($id: ID!, $input: CategoryInput!) {
+                        updateCategory(id: $id, input: $input) { categoryId categoryName icon }
+                    }
+                `;
+                graphqlRequest(mutation, { id: id, input: input }, function () {
+                    categoryModal.hide();
+                    showAlert('Cập nhật Category thành công!', 'success');
+                    loadCategories(currentPage);
+                });
+            }
+        });
+
+        $(document).on('click', '.btn-delete', function () {
+            var id = $(this).data('id');
+            if (!confirm('Bạn có chắc muốn xóa Category ID ' + id + ' không?')) return;
+            var mutation = `
+                mutation($id: ID!) {
+                    deleteCategory(id: $id)
+                }
+            `;
+            graphqlRequest(mutation, { id: id }, function () {
+                showAlert('Xóa Category thành công!', 'success');
+                loadCategories(0);
+            });
+        });
+    });
+</script>
+</body>
+</html>
